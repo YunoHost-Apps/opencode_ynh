@@ -87,15 +87,46 @@ opencode_logo_source() {
 }
 
 permission_has_logo() {
-    ynh_app_setting_get --key=_permissions 2>/dev/null | python3 -c '
-import sys, yaml
+    local permissions
+    permissions=$(ynh_app_setting_get --key=_permissions 2>/dev/null || true)
+    PERMISSIONS="$permissions" python3 - <<'PY'
+import os, sys, yaml
 try:
-    perms = yaml.safe_load(sys.stdin) or {}
+    perms = yaml.safe_load(os.environ.get("PERMISSIONS") or "") or {}
 except Exception:
     sys.exit(1)
 main = perms.get("main", {}) if isinstance(perms, dict) else {}
 sys.exit(0 if isinstance(main, dict) and main.get("logo_hash") else 1)
-'
+PY
+}
+
+# Align the grantees of the main permission with the group selected for web
+# access. The permission resource owns the permission itself; the core CLI is
+# used here because the ynh_permission_* helpers are deprecated in packaging v2.
+set_main_permission_allowed_group() {
+    local group="${1:-all_users}"
+    local permissions_yaml current group_name
+
+    [ -n "$group" ] || group="all_users"
+    permissions_yaml=$(ynh_app_setting_get --key=_permissions 2>/dev/null || true)
+    current=$(PERMISSIONS="$permissions_yaml" python3 - <<'PY'
+import os, sys, yaml
+try:
+    perms = yaml.safe_load(os.environ.get("PERMISSIONS") or "") or {}
+except Exception:
+    sys.exit(0)
+main = perms.get("main", {}) if isinstance(perms, dict) else {}
+for name in main.get("allowed", []) or []:
+    print(name)
+PY
+)
+
+    for group_name in $current; do
+        [ "$group_name" = "$group" ] || \
+            yunohost user permission remove "$app.main" "$group_name" >/dev/null 2>&1 || true
+    done
+    yunohost user permission add "$app.main" "$group" >/dev/null 2>&1 || \
+        ynh_die "Could not grant $app.main to '$group'."
 }
 
 # Install the OpenCode icon in YunoHost. A logo already chosen by the admin or
@@ -105,7 +136,7 @@ install_opencode_logo() {
     source=$(opencode_logo_source)
     target=$(opencode_logo_path)
 
-    ynh_permission_exists --permission=main || return 0
+    yunohost user permission info "$app.main" >/dev/null 2>&1 || return 0
     [ -f "$source" ] || return 0
     mkdir -p "$(dirname "$target")"
     if ! cmp -s "$source" "$target"; then
@@ -144,10 +175,11 @@ store_remote_pairing() {
     ynh_app_setting_set --key=remote_pairing_url --value="$remote_pairing_url"
     ynh_app_setting_set --key=remote_pairing_created_at --value="$remote_pairing_created_at"
 
-    qr_payload=$(CODE="$code" URL="$remote_url" python3 -c '
+    qr_payload=$(CODE="$code" URL="$remote_url" python3 - <<'PY'
 import json, os
 print(json.dumps({"code": os.environ["CODE"], "urls": [os.environ["URL"]]}, separators=(",", ":")))
-')
+PY
+)
     if command -v qrencode >/dev/null 2>&1; then
         qr_data=$(printf '%s' "$qr_payload" | qrencode -t SVG -o - | base64 -w0)
     else
@@ -179,10 +211,10 @@ pair_opencode_remote() {
 find_installed_ollama_app() {
     local apps_json
     apps_json=$(yunohost app list --output-as json 2>/dev/null || true)
-    printf '%s' "$apps_json" | python3 -c '
-import json, re, sys
+    APPS_JSON="$apps_json" python3 - <<'PY'
+import json, os, re, sys
 try:
-    data = json.load(sys.stdin)
+    data = json.loads(os.environ.get("APPS_JSON") or "{}")
 except Exception:
     sys.exit(0)
 for item in data.get("apps", []):
@@ -190,7 +222,7 @@ for item in data.get("apps", []):
     if re.fullmatch(r"ollama(__[0-9]+)?", app_id):
         print(app_id)
         break
-'
+PY
 }
 
 # Generate the package-managed OpenCode config. It always includes the detected
@@ -198,8 +230,6 @@ for item in data.get("apps", []):
 # key. Settings are refreshed here so install, upgrade and config panel stay
 # in sync.
 configure_opencode_providers() {
-    ynh_script_progression "Configuring OpenCode providers..."
-
     local arg_provider="${1:-}" arg_api_key="${2:-}"
     local config_dir config_file ollama_app ollama_port base_url
     local external_provider external_api_key
@@ -335,8 +365,6 @@ opencode_cli() {
 # sha256sum before running this script; ynh_setup_source simply installs it.
 # No script is ever downloaded or executed from the network.
 install_opencode_binary() {
-    ynh_script_progression "Installing the OpenCode binary from the declared release asset..."
-
     local binary binary_dir
     binary=$(opencode_bin_path)
     binary_dir=$(dirname "$binary")
@@ -377,7 +405,6 @@ enable_remote_tunnel() {
     local required="${1:-0}"
     local pair_file pair_link
 
-    ynh_script_progression "Enabling the encrypted OpenTunnel (this can take a minute)..."
     pair_file=$(mktemp)
     if opencode_cli pair --remote --yes >"$pair_file" 2>&1; then
         pair_link=$(grep -oE 'https://[^[:space:]]+/auth/connect/[^[:space:]]+' "$pair_file" | head -1 || true)
@@ -413,8 +440,6 @@ disable_remote_tunnel() {
 # Persist the server settings in OpenCode's own service configuration and,
 # when requested, enable the OpenTunnel tunnel.
 configure_opencode_service() {
-    ynh_script_progression "Configuring the OpenCode service..."
-
     local password bind
     password=$(ynh_string_random --length=48)
     bind="127.0.0.1"
@@ -494,7 +519,6 @@ apply_remote_access_mode() {
     port="${port:-$(ynh_app_setting_get --key=port 2>/dev/null || true)}"
     [ -n "$port" ] || ynh_die "The OpenCode port is missing from app settings."
 
-    ynh_script_progression "Switching OpenCode to the $new_exposure exposure..."
     ynh_systemctl --service="$app" --action="stop" || true
 
     set_opencode_service_binding "$bind" "$password"
@@ -531,8 +555,8 @@ apply_remote_access_mode() {
     if [ "$new_exposure" = "web" ]; then
         prepare_opencode_web_auth
         ynh_config_add_nginx
-        # `main` always exists; permission_create updates it in place.
-        ynh_permission_create --permission=main --url="$new_path" --allowed="$new_group" --auth_header=false
+        ynh_permission_url --permission=main --url="$new_path" --auth_header=false
+        set_main_permission_allowed_group "$new_group"
         install_opencode_logo
     else
         ynh_config_remove_nginx
@@ -548,8 +572,6 @@ apply_remote_access_mode() {
 }
 
 install_system_unit() {
-    ynh_script_progression "Installing the OpenCode systemd unit..."
-
     mkdir -p "/var/log/$app"
     chown "$app:$app" "/var/log/$app"
     ynh_config_add_systemd
@@ -584,8 +606,6 @@ register_remote_url() {
     bind_address=${bind_address:-$(ynh_app_setting_get --key=bind_address)}
     remote_url=${remote_url:-$(ynh_app_setting_get --key=remote_url)}
 
-    ynh_script_progression "Retrieving the OpenTunnel address..."
-
     if ! wait_for_opencode_api; then
         [ -n "${remote_url:-}" ] || ynh_print_warn "OpenCode API did not become ready in time; the OpenTunnel URL could not be recorded."
         return 0
@@ -595,17 +615,18 @@ register_remote_url() {
     info=$(curl -fsS -u "opencode:${service_password}" \
         "http://${bind_address:-127.0.0.1}:${port}/api/info" 2>/dev/null || true)
 
-    remote=$(printf '%s' "$info" | python3 -c '
-import json, sys
+    remote=$(INFO="$info" python3 2>/dev/null <<'PY'
+import json, os, sys
 try:
-    data = json.load(sys.stdin)
+    data = json.loads(os.environ.get("INFO") or "{}")
 except Exception:
     sys.exit(0)
 for url in data.get("urls", []):
     if "opentunnel" in url:
         print(url)
         break
-' 2>/dev/null || true)
+PY
+) || true
 
     if [ -n "$remote" ]; then
         remote_url="$remote"

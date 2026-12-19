@@ -95,5 +95,12 @@ ram.runtime = "600M"
 
     [resources.data_dir]
 
+    # The permission resource creates `main` on install, upgrade and restore.
+    # Scripts only adjust its URLs and grantees to match the selected exposure.
+    [resources.permissions]
+    main.url = "/"
+    main.auth_header = false
+    main.allowed = "all_users"
+
     [resources.ports]
     main.default = 49374

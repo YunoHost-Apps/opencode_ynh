@@ -13,9 +13,16 @@ fi
 # left an optional answer empty.
 ynh_app_setting_set --key=vpn_bind_address --value="${vpn_bind_address:-}"
 
+ynh_script_progression "Installing the OpenCode binary..."
 install_opencode_binary
+
+ynh_script_progression "Configuring OpenCode providers..."
 configure_opencode_providers "${external_provider:-}" "${external_api_key:-}"
+
+ynh_script_progression "Configuring the OpenCode service..."
 configure_opencode_service
+
+ynh_script_progression "Installing the OpenCode systemd unit..."
 install_system_unit
 register_yunohost_service
 
@@ -23,13 +30,20 @@ if [ "$exposure" = "web" ]; then
     ynh_script_progression "Configuring the nginx reverse proxy..."
     prepare_opencode_web_auth
     ynh_config_add_nginx
-    ynh_permission_create --permission=main --url="$path" --allowed="$web_access_group" --auth_header=false
+    set_main_permission_allowed_group "$web_access_group"
     install_opencode_logo
+else
+    # OpenTunnel and VPN instances are not served through nginx: hide the SSO
+    # URL registered by the permission resource.
+    ynh_permission_url --permission=main --clear_urls
 fi
 
 ynh_script_progression "Starting OpenCode..."
 ynh_systemctl --service="$app" --action="start"
 
+if [ "$exposure" = "opentunnel" ]; then
+    ynh_script_progression "Retrieving the OpenTunnel address..."
+fi
 register_remote_url
 
 ynh_script_progression "Installation of $app completed"

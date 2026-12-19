@@ -12,7 +12,7 @@ if [ "${exposure:-}" = "web" ]; then
     ynh_script_progression "Updating the OpenCode URL..."
     prepare_opencode_web_auth
     ynh_config_change_url_nginx
-    ynh_permission_url --permission=main --url="$path"
+    ynh_permission_url --permission=main --url="$path" --auth_header=false
 fi
 
 ynh_script_progression "URL change for $app completed"

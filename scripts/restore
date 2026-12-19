@@ -17,8 +17,11 @@ chown -R "$app:$app" "$data_dir"
 # The binary is not part of the backup; reinstall it from the manifest-declared
 # release asset if needed.
 if [ ! -x "$(opencode_bin_path)" ]; then
+    ynh_script_progression "Installing the OpenCode binary..."
     install_opencode_binary
 fi
+
+ynh_script_progression "Configuring OpenCode providers..."
 configure_opencode_providers "${external_provider:-}" "${external_api_key:-}"
 
 ynh_restore "/etc/systemd/system/$app.service" || true
@@ -28,19 +31,24 @@ fi
 
 # Regenerate the configuration from the package templates so it matches the
 # current package version and saved settings.
+ynh_script_progression "Installing the OpenCode systemd unit..."
 install_system_unit
 if [ "$exposure" = "web" ]; then
     prepare_opencode_web_auth
     ynh_config_add_nginx
-    ynh_permission_create --permission=main --url=/ --allowed="$web_access_group" --auth_header=false \
-        || ynh_permission_update --permission=main --add="$web_access_group"
+    set_main_permission_allowed_group "$web_access_group"
+else
+    ynh_permission_url --permission=main --clear_urls
 fi
-if ynh_permission_exists --permission=main; then
-    install_opencode_logo
-fi
+install_opencode_logo
 register_yunohost_service
 
+ynh_script_progression "Restarting OpenCode..."
 ynh_systemctl --service="$app" --action="start"
+
+if [ "$exposure" = "opentunnel" ]; then
+    ynh_script_progression "Retrieving the OpenTunnel address..."
+fi
 register_remote_url
 
 ynh_script_progression "Restoration of $app completed"
