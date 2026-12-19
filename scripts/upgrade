@@ -19,13 +19,22 @@ ynh_systemctl --service="$app" --action="stop" || true
 
 # YunoHost downloaded the release asset declared in the manifest and verified
 # its checksum before this script ran.
+ynh_script_progression "Installing the OpenCode binary..."
 install_opencode_binary
+
+ynh_script_progression "Configuring OpenCode providers..."
 configure_opencode_providers "${external_provider:-}" "${external_api_key:-}"
 
+ynh_script_progression "Installing the OpenCode systemd unit..."
 ynh_config_add_systemd
+
 if [ "$exposure" = "web" ]; then
     prepare_opencode_web_auth
     ynh_config_add_nginx
+else
+    # The permission resource registers a web URL on upgrade; remove it for
+    # OpenTunnel and VPN instances.
+    ynh_permission_url --permission=main --clear_urls
 fi
 register_yunohost_service
 install_opencode_logo
@@ -33,6 +42,9 @@ install_opencode_logo
 ynh_script_progression "Restarting OpenCode..."
 ynh_systemctl --service="$app" --action="start"
 
+if [ "$exposure" = "opentunnel" ]; then
+    ynh_script_progression "Retrieving the OpenTunnel address..."
+fi
 register_remote_url
 
 ynh_script_progression "Upgrade of $app completed"

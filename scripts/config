@@ -8,7 +8,7 @@ ynh_abort_if_errors
 
 normalize_exposure
 
-# Keep progression bars sane when a sourced helper emits several steps.
+# Keep progression bars sane across the explicit steps in each action.
 max_progression=6
 
 app_setting_or_empty() {
@@ -230,6 +230,7 @@ run__rotate_service_password() {
 }
 
 run__apply_remote_access() {
+    ynh_script_progression "Switching OpenCode to the ${exposure:-} exposure..."
     apply_remote_access_mode \
         "${exposure:-}" \
         "${web_access_group:-}" \

@@ -4,7 +4,7 @@ packaging_format = 2
 id = "opencode"
 name = "OpenCode"
 description.en = "Self-host the OpenCode AI coding agent with web, encrypted tunnel or VPN access, and optional local Ollama."
-version = "2.6.1~ynh1"
+version = "2.6.4~ynh1"
 maintainers = ["dont-code"]
 
 [upstream]
@@ -78,10 +78,10 @@ ram.runtime = "600M"
     [resources.sources.main]
     in_subdir = false
 
-    amd64.url = "https://github.com/anomalyco/opencode/releases/download/v2.6.1/opencode-linux-x64.tar.gz"
-    amd64.sha256 = "90802c57ae6c1aab322744314812c9ca4c9aee5ea994d3f79d55d48036e5ea02"
-    arm64.url = "https://github.com/anomalyco/opencode/releases/download/v2.6.1/opencode-linux-arm64.tar.gz"
-    arm64.sha256 = "cbd33246b6e4766fc9f0fc6eae5617fbe9dc926aac841d6e6c1090ad4f8925b1"
+    amd64.url = "https://github.com/anomalyco/opencode/releases/download/v2.6.4/opencode-linux-x64.tar.gz"
+    amd64.sha256 = "df2551f1e95cb7f2a2582643303693faf09d0cda16689d5f9f7b1ff380bdd170"
+    arm64.url = "https://github.com/anomalyco/opencode/releases/download/v2.6.4/opencode-linux-arm64.tar.gz"
+    arm64.sha256 = "14416c34a8b777a9f4f1631eb17b6c4d075c0c7b9a715d45eb7782217437af19"
 
     autoupdate.strategy = "latest_github_release"
     autoupdate.asset.amd64 = "^opencode-linux-x64\\.tar\\.gz$"
@@ -94,6 +94,13 @@ ram.runtime = "600M"
     home = "/home/yunohost.app/__APP__"
 
     [resources.data_dir]
+
+    # The permission resource creates `main` on install, upgrade and restore.
+    # Scripts only adjust its URLs and grantees to match the selected exposure.
+    [resources.permissions]
+    main.url = "/"
+    main.auth_header = false
+    main.allowed = "all_users"
 
     [resources.ports]
     main.default = 49374
